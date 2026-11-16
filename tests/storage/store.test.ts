@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { storage } from "wxt/utils/storage";
 import {
-  getCourse, getGlobal, getSeen, listCourses, listSeenTypes, mergeSeenSections, removeCourse,
-  resetCourseRules, setSeen, updateCourse, updateGlobal, watchCourse, watchGlobal,
+  getCourse, getDownloads, getGlobal, getSeen, listCourses, listSeenTypes, mergeSeenSections, removeCourse,
+  resetCourseRules, setSeen, updateCourse, updateDownloads, updateGlobal, watchCourse, watchGlobal,
 } from "../../src/storage/store";
 import { DEFAULT_GLOBAL, emptyCourse } from "../../src/types";
 
@@ -130,5 +130,17 @@ describe("large courses", () => {
     await removeCourse(7);
     expect(Object.keys(await storage.snapshot("sync")).filter((k) => k.startsWith("course:7"))).toEqual([]);
     expect(await listCourses()).toEqual([]);
+  });
+
+  it("keeps the download record on this computer and drops it with the course", async () => {
+    expect(await getDownloads(7)).toEqual({ files: {}, folders: {} });
+    await updateDownloads(7, (r) => ({ ...r, files: { "1": { fingerprint: "a", path: "Moodle/C/a.pdf" } } }));
+    await updateDownloads(7, (r) => ({ ...r, folders: { "9": "4" } }));
+    expect(await getDownloads(7)).toEqual({ files: { "1": { fingerprint: "a", path: "Moodle/C/a.pdf" } }, folders: { "9": "4" } });
+    expect(Object.keys(await storage.snapshot("local"))).toContain("downloads:7");
+    expect(Object.keys(await storage.snapshot("sync"))).toEqual([]);
+
+    await removeCourse(7);
+    expect(await getDownloads(7)).toEqual({ files: {}, folders: {} });
   });
 });

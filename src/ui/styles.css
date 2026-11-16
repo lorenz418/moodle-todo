@@ -404,6 +404,48 @@ li.activity:focus-within .mtd-menu-btn,
   }
 }
 
+.mtd-download {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+  margin-top: 0.7rem;
+}
+
+.mtd-download-btn {
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--mtd-line);
+  border-radius: var(--mtd-radius);
+  background: var(--mtd-surface);
+  color: var(--mtd-blue);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.mtd-download-btn:hover:not(:disabled) {
+  border-color: var(--mtd-blue);
+  background: var(--mtd-blue-soft);
+}
+
+.mtd-download-btn:focus-visible {
+  outline: 2px solid var(--mtd-blue);
+  outline-offset: 2px;
+}
+
+.mtd-download-btn:disabled {
+  color: var(--mtd-muted);
+  cursor: default;
+}
+
+.mtd-download-status {
+  color: var(--mtd-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .mtd-progress-note,
 .mtd-progress-message {
   margin-top: 0.5rem;

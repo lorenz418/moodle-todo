@@ -17,6 +17,7 @@ async function refresh(): Promise<void> {
     setCourseType: (id, type, value) => run(updateCourse(id, (c) => setCourseTypeRule(c, type, value))),
     resetCourseRules: (id) => run(resetCourseRules(id)),
     removeCourse: (id) => run(removeCourse(id)),
+    setDownloadDir: (dir) => run(updateGlobal((g) => ({ ...g, downloadDir: dir }))),
     manageExtension: () => {
       browser.tabs.create({ url: `chrome://extensions/?id=${browser.runtime.id}` });
     },

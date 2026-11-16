@@ -22,6 +22,7 @@ function model(page: ParsedPage, overrides: Partial<RenderModel> = {}): RenderMo
     fallback: false,
     message: null,
     disabled: false,
+    download: { busy: false, status: null },
     ...overrides,
   };
 }
@@ -90,7 +91,7 @@ describe("render on a weeks course (Nanotechnologie)", () => {
   it("dispatches checkbox and menu actions through installed handlers", () => {
     const onToggleDone = vi.fn();
     const onMenuAction = vi.fn();
-    installHandlers(doc, { onToggleDone, onMenuAction });
+    installHandlers(doc, { onToggleDone, onMenuAction, onDownload: vi.fn() });
     render(doc, model(page));
 
     const li = doc.getElementById("module-3979856")!;
@@ -118,7 +119,7 @@ describe("render on a weeks course (Nanotechnologie)", () => {
   });
 
   it("toggles mtd-open on the wrap and aria-expanded with the menu", () => {
-    installHandlers(doc, { onToggleDone: vi.fn(), onMenuAction: vi.fn() });
+    installHandlers(doc, { onToggleDone: vi.fn(), onMenuAction: vi.fn(), onDownload: vi.fn() });
     render(doc, model(page));
     const li = doc.getElementById("module-3979856")!;
     const wrap = li.querySelector(".mtd-menu-wrap")!;
@@ -173,7 +174,7 @@ describe("render on a weeks course (Nanotechnologie)", () => {
   });
 
   it("names the type in the menu heading and closes the menu with Escape", () => {
-    installHandlers(doc, { onToggleDone: vi.fn(), onMenuAction: vi.fn() });
+    installHandlers(doc, { onToggleDone: vi.fn(), onMenuAction: vi.fn(), onDownload: vi.fn() });
     render(doc, model(page));
     const li = doc.getElementById("module-3979856")!;
     li.querySelector<HTMLButtonElement>(".mtd-menu-btn")!.click();
@@ -185,7 +186,7 @@ describe("render on a weeks course (Nanotechnologie)", () => {
   });
 
   it("offers Track labels for an ignored item and keeps its menu usable", () => {
-    installHandlers(doc, { onToggleDone: vi.fn(), onMenuAction: vi.fn() });
+    installHandlers(doc, { onToggleDone: vi.fn(), onMenuAction: vi.fn(), onDownload: vi.fn() });
     render(doc, model(page));
     const forum = doc.getElementById("module-3828430")!; // Ankündigungen
     expect(forum.querySelector(".mtd-checkbox")).toBeNull();
@@ -205,7 +206,7 @@ describe("render on a onetopic course (Thermodynamics, Oct 27 tab)", () => {
       "3957910": { section: 4, type: "resource" },
     };
     const course = { ...emptyCourse(), done: [3957904, 3957930] };
-    render(doc, { page, course, global: DEFAULT_GLOBAL, progress: computeProgress(seen, course, DEFAULT_GLOBAL), fallback: false, message: null, disabled: false });
+    render(doc, { page, course, global: DEFAULT_GLOBAL, progress: computeProgress(seen, course, DEFAULT_GLOBAL), fallback: false, message: null, disabled: false, download: { busy: false, status: null } });
     const tab4 = page.tabs!.find((t) => t.num === 4)!.el;
     const tab6 = page.tabs!.find((t) => t.num === 6)!.el;
     const tab0 = page.tabs!.find((t) => t.num === 0)!.el;

@@ -1,5 +1,7 @@
 import { storage, type StorageItemKey } from "wxt/utils/storage";
-import { DEFAULT_GLOBAL, emptyCourse, type CourseData, type GlobalData, type Rule, type SeenCache } from "../types";
+import {
+  DEFAULT_GLOBAL, emptyCourse, emptyDownloads, type CourseData, type DownloadRecord, type GlobalData, type Rule, type SeenCache,
+} from "../types";
 
 const GLOBAL_KEY = "sync:global" as const;
 const COURSE_PREFIX = "course:";
@@ -30,6 +32,8 @@ interface CoursePart {
   itemOverrides?: Record<string, Rule>;
 }
 const seenKey = (id: number): StorageItemKey => `local:${SEEN_PREFIX}${id}`;
+/** Local, like the files themselves: another computer has not downloaded them. */
+const downloadsKey = (id: number): StorageItemKey => `local:downloads:${id}`;
 
 export interface SeenInput {
   cmid: number;
@@ -154,6 +158,18 @@ export function setSeen(id: number, seen: SeenCache): Promise<void> {
   return serialized(() => storage.setItem(seenKey(id), seen));
 }
 
+export async function getDownloads(id: number): Promise<DownloadRecord> {
+  return { ...emptyDownloads(), ...(await storage.getItem<Partial<DownloadRecord>>(downloadsKey(id))) };
+}
+
+export function updateDownloads(id: number, fn: (record: DownloadRecord) => DownloadRecord): Promise<DownloadRecord> {
+  return serialized(async () => {
+    const next = fn(await getDownloads(id));
+    await storage.setItem(downloadsKey(id), next);
+    return next;
+  });
+}
+
 /**
  * Fallback mode: replace the cached entries of `sectionNums` with `items`, keep other sections.
  * An item already cached under a section that is not on this page keeps that section: on a
@@ -221,6 +237,6 @@ export async function resetCourseRules(id: number): Promise<void> {
 export async function removeCourse(id: number): Promise<void> {
   await serialized(async () => {
     const { parts } = await readCourse(id);
-    await storage.removeItems([courseKey(id), ...Array.from({ length: parts }, (_, n) => partKey(id, n)), seenKey(id)]);
+    await storage.removeItems([courseKey(id), ...Array.from({ length: parts }, (_, n) => partKey(id, n)), seenKey(id), downloadsKey(id)]);
   });
 }

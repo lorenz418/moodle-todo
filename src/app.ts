@@ -1,11 +1,15 @@
-import { fetchCourseState } from "./moodle/state";
+import { browser } from "wxt/browser";
+import { courseDownloadDir, planDownloads, pool, type DownloadJob, type DownloadPlan } from "./download/plan";
+import type { SaveRequest, SaveResponse } from "./download/save";
+import { fetchCourseState, parseCourseFiles, requestCourseState } from "./moodle/state";
 import { computeProgress, itemsProgress, type CourseProgress } from "./model/progress";
 import { applyMenuAction, setGlobalTypeRule, toggleDone } from "./model/rules";
 import { courseNameFromTitle, parsePage } from "./parse/page";
 import {
-  getCourse, getGlobal, getSeen, mergeSeenSections, setSeen, updateCourse, updateCourseWithGlobal, updateGlobal, watchCourse, watchGlobal,
+  getCourse, getDownloads, getGlobal, getSeen, mergeSeenSections, setSeen, updateCourse, updateCourseWithGlobal, updateDownloads, updateGlobal,
+  watchCourse, watchGlobal,
 } from "./storage/store";
-import type { CourseData, GlobalData, Layer, ParsedPage, Rule, RuleItem, SeenCache } from "./types";
+import type { CourseData, FileSource, GlobalData, Layer, ParsedPage, Rule, RuleItem, SeenCache } from "./types";
 import { DEFAULT_GLOBAL, emptyCourse } from "./types";
 import { countUncontrolled, installHandlers, render } from "./ui/render";
 
@@ -15,6 +19,39 @@ export interface AppOptions {
   origin: string;
   /** Aborted when the extension context is invalidated; removes the DOM handlers. */
   signal?: AbortSignal;
+  /** Saves one file to disk and tells whether it worked. Defaults to asking the background script. */
+  save?: (job: DownloadJob) => Promise<boolean>;
+}
+
+/** Files are small; a few at a time keeps a large course quick without flooding Moodle. */
+const PARALLEL_DOWNLOADS = 3;
+
+async function saveViaBackground(job: DownloadJob): Promise<boolean> {
+  const request: SaveRequest = { type: "mtd-save", url: job.url, path: job.path };
+  const response = (await browser.runtime.sendMessage(request)) as SaveResponse | undefined;
+  return response?.ok === true;
+}
+
+const files = (n: number): string => (n === 1 ? "1 file" : `${n} files`);
+
+/** The line shown after a run. */
+function downloadSummary(plan: DownloadPlan, saved: DownloadJob[], dir: string): string {
+  const parts: string[] = [];
+  const fresh = saved.filter((j) => j.status === "new").length;
+  const changed = saved.length - fresh;
+  if (saved.length > 0) {
+    const what = [fresh > 0 ? `${fresh} new` : "", changed > 0 ? `${changed} changed` : ""].filter(Boolean).join(" and ");
+    parts.push(`Downloaded ${what} ${saved.length === 1 ? "file" : "files"} to Downloads/${dir}.`);
+  } else if (plan.jobs.length === 0 && plan.current > 0) {
+    parts.push(`Everything is up to date (${files(plan.current)}).`);
+  } else if (plan.jobs.length === 0 && plan.unchecked === 0) {
+    parts.push("This course has no files to download.");
+  }
+  const failed = plan.jobs.length - saved.length;
+  if (failed > 0) parts.push(`${files(failed)} could not be downloaded.`);
+  if (plan.unchecked > 0) parts.push(`${plan.unchecked === 1 ? "1 item" : `${plan.unchecked} items`} could not be checked.`);
+  if (failed > 0 || plan.unchecked > 0) parts.push("Click again to retry.");
+  return parts.join(" ");
 }
 
 const TAG = "[moodle-todo]";
@@ -59,6 +96,7 @@ export class App {
   private courseName = "";
   /** Activities without controls that a re-parse could not fix; avoids repairing them forever. */
   private unfixable = 0;
+  private download: { busy: boolean; status: string | null } = { busy: false, status: null };
 
   constructor(
     private readonly doc: Document,
@@ -73,6 +111,7 @@ export class App {
     installHandlers(this.doc, {
       onToggleDone: (cmid, done) => this.handleToggleDone(cmid, done),
       onMenuAction: (layer, value, item) => this.handleMenuAction(layer, value, item),
+      onDownload: () => void this.handleDownload(),
     }, this.options.signal);
 
     // Register watchers first so changes made during the initial load are not missed.
@@ -192,6 +231,7 @@ export class App {
       fallback: this.fallback,
       message: this.message,
       disabled: this.invalidated,
+      download: this.download,
     });
   }
 
@@ -277,6 +317,67 @@ export class App {
         updateCourseWithGlobal(this.page.courseId, (c, g) => this.named(applyMenuAction(layer, value, item, c, g).course)),
         revert,
       );
+    }
+  }
+
+  private setDownload(busy: boolean, status: string): void {
+    this.download = { busy, status };
+    this.render();
+  }
+
+  /** Files and folders on this page; used when the state service cannot list the whole course. */
+  private pageFiles(): FileSource[] {
+    return this.page.sections.flatMap((section) =>
+      section.items
+        .filter((item) => item.type === "resource" || item.type === "folder")
+        .map((item) => ({ cmid: item.cmid, kind: item.type as FileSource["kind"], name: item.name })),
+    );
+  }
+
+  /**
+   * Downloads the course's files that are new or have changed since the last
+   * run on this computer. Only runs on a click: Moodle logs each check as a view.
+   */
+  private async handleDownload(): Promise<void> {
+    if (this.invalidated || this.download.busy) return;
+    const { courseId, sesskey } = this.page;
+    const { origin } = this.options;
+    const save = this.options.save ?? saveViaBackground;
+    this.setDownload(true, "Looking for files…");
+    try {
+      const sources = parseCourseFiles(await requestCourseState(courseId, sesskey, origin)) ?? this.pageFiles();
+      const record = await getDownloads(courseId);
+      const dir = courseDownloadDir(this.global.downloadDir, this.courseName || this.course.name, courseId);
+      const plan = await planDownloads(sources, record, dir, origin, (checked, total) => {
+        this.setDownload(true, `Checking ${checked} of ${total}…`);
+      });
+
+      const saved: DownloadJob[] = [];
+      let finished = 0;
+      if (plan.jobs.length > 0) this.setDownload(true, `Downloading 0 of ${plan.jobs.length}…`);
+      await pool(plan.jobs, PARALLEL_DOWNLOADS, async (job) => {
+        const ok = await save(job).catch(() => false);
+        if (ok) {
+          saved.push(job);
+          // Recorded per file, so closing the page mid-run does not download everything again.
+          await updateDownloads(courseId, (r) => ({
+            ...r,
+            files: { ...r.files, [job.key]: { fingerprint: job.fingerprint, path: job.path } },
+          }));
+        }
+        this.setDownload(true, `Downloading ${++finished} of ${plan.jobs.length}…`);
+      });
+
+      // A folder's revision is only trusted once all of its files are on disk.
+      const incomplete = new Set(plan.jobs.filter((j) => j.folder && !saved.includes(j)).map((j) => j.folder));
+      const revisions = Object.entries(plan.folderRevisions).filter(([folder]) => !incomplete.has(folder));
+      if (revisions.length > 0) {
+        await updateDownloads(courseId, (r) => ({ ...r, folders: { ...r.folders, ...Object.fromEntries(revisions) } }));
+      }
+      this.setDownload(false, downloadSummary(plan, saved, dir));
+    } catch (err) {
+      console.warn(`${TAG} download failed`, err);
+      this.setDownload(false, "The download did not finish. Click again to retry.");
     }
   }
 }

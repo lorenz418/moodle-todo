@@ -16,7 +16,7 @@ function data(partial: Partial<OptionsData> = {}): OptionsData {
 }
 
 function actions(): OptionsActions {
-  return { setGlobalType: vi.fn(), setCourseType: vi.fn(), resetCourseRules: vi.fn(), removeCourse: vi.fn(), manageExtension: vi.fn(), uninstall: vi.fn() };
+  return { setGlobalType: vi.fn(), setCourseType: vi.fn(), resetCourseRules: vi.fn(), removeCourse: vi.fn(), setDownloadDir: vi.fn(), manageExtension: vi.fn(), uninstall: vi.fn() };
 }
 
 describe("renderOptions", () => {
@@ -149,5 +149,50 @@ describe("renderOptions escaping", () => {
     renderOptions(root, data({ courses: [{ id: 9, data: { ...emptyCourse(), name } }] }), actions());
     expect(root.querySelector("img")).toBeNull();
     expect(root.querySelector(".course h3")!.textContent).toBe(name);
+  });
+
+  describe("download folder", () => {
+    const field = (root: HTMLElement) => root.querySelector<HTMLInputElement>('input[name="download-dir"]')!;
+    const type = (input: HTMLInputElement, value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+
+    it("shows the default folder and no reset button", () => {
+      const root = document.createElement("div");
+      renderOptions(root, data(), actions());
+      expect(field(root).value).toBe("Moodle");
+      expect(root.querySelector(".path-preview")!.textContent).toBe("Files go to Downloads/Moodle/<course name>/");
+      expect(root.querySelector('[data-action="reset-download-dir"]')).toBeNull();
+    });
+
+    it("saves a cleaned folder and previews it", () => {
+      const root = document.createElement("div");
+      const a = actions();
+      renderOptions(root, data(), a);
+      type(field(root), " /Uni//WS 26/../Moodle/ ");
+      expect(a.setDownloadDir).toHaveBeenCalledWith("Uni/WS 26/Moodle");
+      expect(field(root).value).toBe("Uni/WS 26/Moodle");
+      expect(root.querySelector(".path-preview")!.textContent).toBe("Files go to Downloads/Uni/WS 26/Moodle/<course name>/");
+    });
+
+    it("allows no extra folder and offers the default again", () => {
+      const root = document.createElement("div");
+      const a = actions();
+      renderOptions(root, data({ global: { ...DEFAULT_GLOBAL, downloadDir: "" } }), a);
+      expect(field(root).value).toBe("");
+      expect(root.querySelector(".path-preview")!.textContent).toBe("Files go to Downloads/<course name>/");
+      root.querySelector<HTMLButtonElement>('[data-action="reset-download-dir"]')!.click();
+      expect(a.setDownloadDir).toHaveBeenCalledWith("Moodle");
+    });
+
+    it("does not save when nothing changed", () => {
+      const root = document.createElement("div");
+      const a = actions();
+      renderOptions(root, data(), a);
+      type(field(root), "Moodle/");
+      expect(a.setDownloadDir).not.toHaveBeenCalled();
+    });
   });
 });

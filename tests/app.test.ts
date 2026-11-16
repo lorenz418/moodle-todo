@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import { App } from "../src/app";
 import { parsePage } from "../src/parse/page";
-import { getCourse, getGlobal, getSeen, removeCourse, setSeen, updateCourse } from "../src/storage/store";
+import type { DownloadJob } from "../src/download/plan";
+import { getCourse, getDownloads, getGlobal, getSeen, removeCourse, setSeen, updateCourse, updateGlobal } from "../src/storage/store";
 import { loadPage } from "./fixtures";
 
 function stateResponse(cms: Array<{ id: number; module: string; sectionid: number }>, sections: Array<{ id: number; number: number }>) {
@@ -292,4 +293,111 @@ describe("App review fixes", () => {
     expect(fresh.classList.contains("mtd-done")).toBe(true);
     expect((await getCourse(120985)).done).toEqual([3979856]);
   });
+
+  describe("bulk download", () => {
+    /** A Moodle with two files in the course state; `etags` can be changed between clicks. */
+    function moodleWithFiles(etags: Record<number, string>, stateOk = true) {
+      vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+        const url = new URL(input);
+        if (url.pathname === "/lib/ajax/service.php") {
+          if (!stateOk) return new Response("x", { status: 500 });
+          return new Response(JSON.stringify([{ error: false, data: JSON.stringify({
+            cm: [
+              { id: 3979856, module: "resource", sectionid: 11, name: "Slides", uservisible: true },
+              { id: 777, module: "resource", sectionid: 12, name: "Sheet", uservisible: true },
+              { id: 3985853, module: "lti", sectionid: 11, name: "Recording", uservisible: true },
+            ],
+            section: [{ id: 11, number: 1, title: "Week 1" }, { id: 12, number: 9, title: "Week 9" }],
+          }) }]), { status: 200 });
+        }
+        const cmid = Number(url.searchParams.get("id"));
+        if (url.pathname === "/mod/resource/view.php" && init?.method === "HEAD" && etags[cmid]) {
+          const res = new Response(null, { status: 200, headers: { etag: etags[cmid]! } });
+          Object.defineProperty(res, "url", { value: `https://x/pluginfile.php/${cmid}/mod_resource/content/1/file-${cmid}.pdf` });
+          return res;
+        }
+        return new Response("x", { status: 404 });
+      }));
+    }
+
+    async function clickDownload(doc: Document): Promise<string> {
+      const button = doc.querySelector<HTMLButtonElement>(".mtd-download-btn")!;
+      button.click();
+      await vi.waitFor(() => expect(button.disabled).toBe(false));
+      return doc.querySelector(".mtd-download-status")!.textContent!;
+    }
+
+    it("downloads every file once, then only new and changed ones", async () => {
+      const etags: Record<number, string> = { 3979856: '"a"', 777: '"b"' };
+      moodleWithFiles(etags);
+      const save = vi.fn(async (_job: DownloadJob) => true);
+      const doc = loadPage("nano");
+      const app = new App(doc, parsePage(doc)!, { isCoursePage: true, origin: "https://x", save });
+      await app.start();
+
+      expect(await clickDownload(doc)).toBe("Downloaded 2 new files to Downloads/Moodle/Nanotechnologie.");
+      expect(save.mock.calls.map(([job]) => job.path).sort()).toEqual([
+        "Moodle/Nanotechnologie/file-3979856.pdf",
+        "Moodle/Nanotechnologie/file-777.pdf",
+      ]);
+      expect(Object.keys((await getDownloads(120985)).files).sort()).toEqual(["3979856", "777"]);
+
+      save.mockClear();
+      expect(await clickDownload(doc)).toBe("Everything is up to date (2 files).");
+      expect(save).not.toHaveBeenCalled();
+
+      etags[777] = '"b2"';
+      expect(await clickDownload(doc)).toBe("Downloaded 1 changed file to Downloads/Moodle/Nanotechnologie.");
+      expect(save.mock.calls.map(([job]) => job.key)).toEqual(["777"]);
+    });
+
+    it("saves below the folder from the settings", async () => {
+      moodleWithFiles({ 3979856: '"a"', 777: '"b"' });
+      await updateGlobal((g) => ({ ...g, downloadDir: "Uni/WS 26" }));
+      const save = vi.fn(async (_job: DownloadJob) => true);
+      const doc = loadPage("nano");
+      const app = new App(doc, parsePage(doc)!, { isCoursePage: true, origin: "https://x", save });
+      await app.start();
+
+      expect(await clickDownload(doc)).toBe("Downloaded 2 new files to Downloads/Uni/WS 26/Nanotechnologie.");
+      expect(save.mock.calls.map(([job]) => job.path).sort()).toEqual([
+        "Uni/WS 26/Nanotechnologie/file-3979856.pdf",
+        "Uni/WS 26/Nanotechnologie/file-777.pdf",
+      ]);
+    });
+
+    it("does not record a file that failed, so the next click retries it", async () => {
+      moodleWithFiles({ 3979856: '"a"', 777: '"b"' });
+      const save = vi.fn(async (job: DownloadJob) => job.key !== "777");
+      const doc = loadPage("nano");
+      const app = new App(doc, parsePage(doc)!, { isCoursePage: true, origin: "https://x", save });
+      await app.start();
+
+      expect(await clickDownload(doc)).toBe(
+        "Downloaded 1 new file to Downloads/Moodle/Nanotechnologie. 1 file could not be downloaded. Click again to retry.",
+      );
+      expect(Object.keys((await getDownloads(120985)).files)).toEqual(["3979856"]);
+
+      save.mockImplementation(async () => true);
+      save.mockClear();
+      await clickDownload(doc);
+      expect(save.mock.calls.map(([job]) => job.key)).toEqual(["777"]);
+    });
+
+    it("uses the files on the page when the course state is unavailable", async () => {
+      moodleWithFiles({ 3979856: '"a"' }, false);
+      const save = vi.fn(async (_job: DownloadJob) => true);
+      const doc = loadPage("nano");
+      const page = parsePage(doc)!;
+      const onPage = page.sections.flatMap((s) => s.items).filter((i) => i.type === "resource").length;
+      const app = new App(doc, page, { isCoursePage: true, origin: "https://x", save });
+      await app.start();
+
+      const status = await clickDownload(doc);
+      expect(save.mock.calls.map(([job]) => job.key)).toEqual(["3979856"]);
+      expect(status).toContain("Downloaded 1 new file");
+      expect(status).toContain(`${onPage - 1} items could not be checked.`);
+    });
+  });
 });
+

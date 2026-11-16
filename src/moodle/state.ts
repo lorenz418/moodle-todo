@@ -1,5 +1,5 @@
 // Field names follow Moodle 4.x's core_courseformat state exporters; checked live against TUM Moodle.
-import { NON_TASK_TYPES, type SeenCache } from "../types";
+import { NON_TASK_TYPES, type FileSource, type SeenCache } from "../types";
 
 export const STATE_TIMEOUT_MS = 10_000;
 
@@ -10,6 +10,9 @@ interface RawCm {
   id: Id;
   module: string;
   sectionid: Id;
+  /** May contain HTML entities. */
+  name?: string;
+  uservisible?: boolean;
 }
 
 interface RawSection {
@@ -35,11 +38,14 @@ function toInt(value: unknown): number | null {
   return null;
 }
 
-/**
- * Converts a core_courseformat_get_state response into the seen-cache shape.
- * Returns null for error responses or anything that does not look like a state.
- */
-export function parseCourseState(body: unknown): SeenCache | null {
+interface StateIndex {
+  cms: RawCm[];
+  sectionById: Map<number, RawSection>;
+  cmById: Map<number, RawCm>;
+}
+
+/** Unwraps a core_courseformat_get_state response. Returns null for error responses or anything that does not look like a state. */
+function readState(body: unknown): StateIndex | null {
   try {
     const first = Array.isArray(body) ? body[0] : body;
     if (!first || typeof first !== "object" || (first as { error?: unknown }).error) return null;
@@ -57,40 +63,76 @@ export function parseCourseState(body: unknown): SeenCache | null {
       const id = toInt(c.id);
       if (id !== null) cmById.set(id, c);
     }
-
-    /** Section number of the top-level section that (transitively) contains `sectionId`. */
-    const topLevelNumber = (sectionId: number | null, depth = 0): number | null => {
-      if (sectionId === null) return null;
-      const section = sectionById.get(sectionId);
-      if (!section) return null;
-      const owner = section.component ? cmById.get(toInt(section.itemid) ?? -1) : undefined;
-      if (owner && depth < 5) return topLevelNumber(toInt(owner.sectionid), depth + 1);
-      return toInt(section.number ?? section.section);
-    };
-
-    const seen: SeenCache = {};
-    for (const cm of state.cm) {
-      const id = toInt(cm.id);
-      if (id === null || typeof cm.module !== "string" || NON_TASK_TYPES.has(cm.module)) continue;
-      const section = topLevelNumber(toInt(cm.sectionid));
-      if (section === null) continue;
-      seen[String(id)] = { section, type: cm.module };
-    }
-    return seen;
+    return { cms: state.cm, sectionById, cmById };
   } catch {
     return null;
   }
 }
 
 /**
- * Calls Moodle's course state service. Returns null on any failure so the
- * caller can fall back to page parsing. Never throws.
+ * The sections from `sectionId` up to its top-level section, innermost first.
+ * A delegated section (subsection) hangs below the section of its owning activity.
  */
-export async function fetchCourseState(
+function sectionChain({ sectionById, cmById }: StateIndex, sectionId: number | null): RawSection[] {
+  const chain: RawSection[] = [];
+  let id = sectionId;
+  while (id !== null && chain.length < 6) {
+    const section = sectionById.get(id);
+    if (!section) break;
+    chain.push(section);
+    const owner = section.component ? cmById.get(toInt(section.itemid) ?? -1) : undefined;
+    id = owner ? toInt(owner.sectionid) : null;
+  }
+  return chain;
+}
+
+/**
+ * Converts a core_courseformat_get_state response into the seen-cache shape.
+ * Returns null for error responses or anything that does not look like a state.
+ */
+export function parseCourseState(body: unknown): SeenCache | null {
+  const index = readState(body);
+  if (!index) return null;
+  const seen: SeenCache = {};
+  for (const cm of index.cms) {
+    const id = toInt(cm.id);
+    if (id === null || typeof cm.module !== "string" || NON_TASK_TYPES.has(cm.module)) continue;
+    const top = sectionChain(index, toInt(cm.sectionid)).at(-1);
+    const section = top ? toInt(top.number ?? top.section) : null;
+    if (section === null) continue;
+    seen[String(id)] = { section, type: cm.module };
+  }
+  return seen;
+}
+
+/** Names arrive HTML-escaped ("A &amp; B"). */
+function plainText(html: string): string {
+  if (!/[&<]/.test(html)) return html;
+  return new DOMParser().parseFromString(html, "text/html").body.textContent ?? html;
+}
+
+/** Lists the downloadable items (files and folders) of a state response. Returns null like parseCourseState. */
+export function parseCourseFiles(body: unknown): FileSource[] | null {
+  const index = readState(body);
+  if (!index) return null;
+  const files: FileSource[] = [];
+  for (const cm of index.cms) {
+    const id = toInt(cm.id);
+    if (id === null || (cm.module !== "resource" && cm.module !== "folder") || cm.uservisible === false) continue;
+    files.push({ cmid: id, kind: cm.module, name: plainText(String(cm.name ?? "")) });
+  }
+  return files;
+}
+
+/**
+ * Calls Moodle's course state service and returns the raw response body, or
+ * null on any failure. Never throws.
+ */
+export async function requestCourseState(
   courseId: number,
   sesskey: string | null,
   origin: string = location.origin,
-): Promise<SeenCache | null> {
+): Promise<unknown> {
   if (!sesskey) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), STATE_TIMEOUT_MS);
@@ -104,10 +146,19 @@ export async function fetchCourseState(
       signal: controller.signal,
     });
     if (!res.ok) return null;
-    return parseCourseState(await res.json());
+    return await res.json();
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The seen cache from the state service, or null so the caller can fall back to page parsing. */
+export async function fetchCourseState(
+  courseId: number,
+  sesskey: string | null,
+  origin: string = location.origin,
+): Promise<SeenCache | null> {
+  return parseCourseState(await requestCourseState(courseId, sesskey, origin));
 }

@@ -13,7 +13,7 @@ and see how far you are in every week and every course.
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-0065bd)
 ![Built for TUM Moodle](https://img.shields.io/badge/built%20for-TUM%20Moodle-0065bd)
 
-[**Download**](../../releases/latest) · [Install](#install) · [How to use](#how-to-use) · [Settings](#settings) · [Other Moodle sites](#use-it-with-another-moodle)
+[**Download**](../../releases/latest) · [Install](#install) · [How to use](#how-to-use) · [Download files](#download-a-courses-files) · [Settings](#settings) · [Other Moodle sites](#use-it-with-another-moodle)
 
 <br>
 
@@ -30,8 +30,9 @@ and see how far you are in every week and every course.
 | **A checkbox on every item** | Files, recordings, links and assignments can be ticked off. Done items are struck through. |
 | **Progress everywhere** | A bar for the whole course, a badge on each week, and a thin line under each tab. |
 | **Ignore what isn't work** | Announcement forums and surveys don't count. Ignore anything else per item, per course or everywhere. |
+| **Download new files** | One click saves every file of a course that is new or has changed since your last download, into one folder per course. |
 | **Synced** | Your checkmarks follow you to every computer where you are signed in to Chrome. |
-| **No tracking** | The extension only runs on Moodle, has no server of its own and only stores what you ticked, in Chrome's own storage. |
+| **No tracking** | The extension only runs on Moodle and has no server of its own. What you ticked and what you downloaded is stored in Chrome's own storage. |
 
 ## Install
 
@@ -80,6 +81,22 @@ The menu has three levels:
 
 Ignored items keep their normal look. They just have no checkbox and don't count.
 
+## Download a course's files
+
+Click **Download new files** below the course progress bar.
+
+- The first click saves every file of the course, including files inside Moodle folders and on tabs you have not opened.
+- Later clicks only save files that are new or that the teacher has replaced. A replaced file overwrites the old one.
+- All files of a course land in one folder: `Moodle/<course>/` inside your Downloads folder. You can change `Moodle` to another folder in the [settings](#settings). If two files have the same name, the second one gets a number, like `slides (2).pdf`.
+
+> [!NOTE]
+> The extension remembers what it downloaded per computer. It does not notice when you delete or move a file afterwards.
+
+> [!NOTE]
+> To find out whether a file changed, the extension has to open its link, without downloading it. Moodle records this as you viewing the file, the same as if you had clicked it. It only happens when you click the button.
+
+Recordings and links are not files and are skipped. If Chrome asks where to save each file, turn off **Ask where to save each file before downloading** in Chrome's download settings.
+
 ## Settings
 
 Click the extension icon to open the settings.
@@ -99,7 +116,8 @@ Click the extension icon to open the settings.
 
 - **What counts as a task** decides per type (File, Recording, Link, Forum, …) whether it is tracked in every course. Forums and surveys are ignored by default.
 - **Courses** lists your courses. Open **Rules for this course** to track or ignore a type only in that course. "Global" follows the setting above.
-- **Reset rules** removes a course's rules but keeps your checkmarks. **Clear all** also deletes the checkmarks.
+- **Downloads** sets the folder that "Download new files" saves to. Chrome only lets extensions save inside your Downloads folder, so you choose a folder in there, for example `Uni/WS 26`. After a change, the next download fetches every file again into the new folder.
+- **Reset rules** removes a course's rules but keeps your checkmarks. **Clear all** also deletes the checkmarks and the memory of what was downloaded, so the next download fetches every file again.
 
 > [!TIP]
 > The most specific rule wins: a single item beats its course, and a course beats the global setting.

@@ -4,7 +4,11 @@ export type Layer = "item" | "course" | "global";
 
 export interface GlobalData {
   typeRules: Record<string, Rule>;
+  /** Folder inside Chrome's download folder that holds the course folders. Absent means DEFAULT_DOWNLOAD_DIR. */
+  downloadDir?: string;
 }
+
+export const DEFAULT_DOWNLOAD_DIR = "Moodle";
 
 export interface CourseData {
   name: string;
@@ -16,6 +20,23 @@ export interface CourseData {
 
 /** Keyed by String(cmid). */
 export type SeenCache = Record<string, { section: number; type: string }>;
+
+/** A course item that holds downloadable files. */
+export interface FileSource {
+  cmid: number;
+  kind: "resource" | "folder";
+  name: string;
+}
+
+/**
+ * What was downloaded from a course on this computer. `files` is keyed by
+ * String(cmid) for a file item and by `<cmid>/<path in folder>` for a file in a folder.
+ */
+export interface DownloadRecord {
+  files: Record<string, { fingerprint: string; path: string }>;
+  /** Keyed by String(cmid): the folder revision whose files are all downloaded. */
+  folders: Record<string, string>;
+}
 
 export interface RuleItem {
   cmid: number;
@@ -55,6 +76,10 @@ export const NON_TASK_TYPES: ReadonlySet<string> = new Set(["label", "subsection
 export const DEFAULT_GLOBAL: GlobalData = {
   typeRules: { forum: "ignore", choice: "ignore" },
 };
+
+export function emptyDownloads(): DownloadRecord {
+  return { files: {}, folders: {} };
+}
 
 export function emptyCourse(): CourseData {
   return { name: "", done: [], itemOverrides: {}, typeRules: {} };

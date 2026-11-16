@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchCourseState, parseCourseState, STATE_TIMEOUT_MS } from "../../src/moodle/state";
+import { fetchCourseState, parseCourseFiles, parseCourseState, STATE_TIMEOUT_MS } from "../../src/moodle/state";
 
 /** Builds a service response in the double-encoded shape Moodle returns. */
 function response(state: unknown) {
@@ -116,3 +116,38 @@ describe("fetchCourseState", () => {
     expect(await pending).toBeNull();
   });
 });
+
+describe("parseCourseFiles", () => {
+  const body = [{
+    error: false,
+    data: JSON.stringify({
+      cm: [
+        { id: 1, module: "resource", sectionid: 11, name: "Slides &amp; notes", uservisible: true },
+        { id: 2, module: "folder", sectionid: 12, name: "Old exams", uservisible: true },
+        { id: 3, module: "url", sectionid: 11, name: "Link", uservisible: true },
+        { id: 4, module: "resource", sectionid: 11, name: "Hidden", uservisible: false },
+        { id: 5, module: "subsection", sectionid: 12, name: "Extra", uservisible: true },
+        { id: 6, module: "resource", sectionid: 13, name: "Deep", uservisible: true },
+      ],
+      section: [
+        { id: 11, number: 0, title: "General" },
+        { id: 12, number: 1, title: "Week 1: Intro &amp; basics" },
+        { id: 13, number: 2, title: "Extra", component: "mod_subsection", itemid: 5 },
+      ],
+    }),
+  }];
+
+  it("lists visible files and folders", () => {
+    expect(parseCourseFiles(body)).toEqual([
+      { cmid: 1, kind: "resource", name: "Slides & notes" },
+      { cmid: 2, kind: "folder", name: "Old exams" },
+      { cmid: 6, kind: "resource", name: "Deep" },
+    ]);
+  });
+
+  it("returns null for an error response", () => {
+    expect(parseCourseFiles([{ error: true }])).toBeNull();
+    expect(parseCourseFiles("nope")).toBeNull();
+  });
+});
+

@@ -15,11 +15,14 @@ export interface RenderModel {
   message: string | null;
   /** True once the extension context is gone: controls are shown but cannot be used. */
   disabled: boolean;
+  /** The bulk download: `busy` while a run is going, `status` is its progress or last result. */
+  download: { busy: boolean; status: string | null };
 }
 
 export interface Handlers {
   onToggleDone(cmid: number, done: boolean): void;
   onMenuAction(layer: Layer, value: Rule, item: RuleItem): void;
+  onDownload(): void;
 }
 
 const FALLBACK_NOTE = "Course state unavailable, counts may be incomplete";
@@ -66,6 +69,12 @@ export function installHandlers(doc: Document, handlers: Handlers, signal?: Abor
 
   doc.addEventListener("click", (e) => {
     const target = e.target as Element | null;
+    if (target?.closest(".mtd-download-btn")) {
+      e.preventDefault();
+      closeAllMenus(doc);
+      handlers.onDownload();
+      return;
+    }
     const menuBtn = target?.closest<HTMLButtonElement>(".mtd-menu-btn");
     if (menuBtn) {
       // The listener sits on the document, so stopPropagation only shields window-level listeners.
@@ -268,6 +277,10 @@ function renderProgressBar(doc: Document, model: RenderModel): void {
       '<span class="mtd-progress-percent"></span>' +
       "</div>" +
       '<div class="mtd-progress-track"><div class="mtd-progress-fill"></div></div>' +
+      '<div class="mtd-download">' +
+      '<button type="button" class="mtd-download-btn">Download new files</button>' +
+      '<span class="mtd-download-status" role="status"></span>' +
+      "</div>" +
       '<div class="mtd-progress-note"></div>' +
       '<div class="mtd-progress-message" role="status"></div>';
     content.parentElement.insertBefore(bar, content);
@@ -299,6 +312,12 @@ function renderProgressBar(doc: Document, model: RenderModel): void {
   note.hidden = !model.fallback;
   message.textContent = model.message ?? "";
   message.hidden = !model.message;
+  const button = bar.querySelector<HTMLButtonElement>(".mtd-download-btn");
+  if (button) {
+    button.disabled = model.download.busy || model.disabled;
+    button.title = "Saves files that are new or have changed to your Downloads folder";
+    bar.querySelector<HTMLElement>(".mtd-download-status")!.textContent = model.download.status ?? "";
+  }
 }
 
 /**

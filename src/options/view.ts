@@ -1,5 +1,6 @@
 import { typeName, typeNamePlural } from "../model/typeNames";
-import type { CourseData, GlobalData, Rule } from "../types";
+import { cleanDownloadDir } from "../download/plan";
+import { DEFAULT_DOWNLOAD_DIR, type CourseData, type GlobalData, type Rule } from "../types";
 
 export interface OptionsData {
   global: GlobalData;
@@ -18,6 +19,8 @@ export interface OptionsActions {
   setCourseType(id: number, type: string, value: Rule | null): void;
   resetCourseRules(id: number): void;
   removeCourse(id: number): void;
+  /** Folder inside the download folder for "Download new files"; already cleaned. */
+  setDownloadDir(dir: string): void;
   /** Opens Chrome's page for this extension (site access, pinning, details). */
   manageExtension(): void;
   /** Asks Chrome to remove the extension; Chrome shows its own confirmation. */
@@ -68,6 +71,7 @@ export function renderOptions(root: HTMLElement, data: OptionsData, actions: Opt
   for (const course of sorted) coursesSection.append(courseRow(doc, course, data, open.has(String(course.id)), actions));
   root.append(coursesSection);
 
+  root.append(downloadsPanel(doc, data, actions));
   root.append(extensionPanel(doc, data, extensionOpen, actions));
 
   if (focused) {
@@ -79,8 +83,47 @@ export function renderOptions(root: HTMLElement, data: OptionsData, actions: Opt
 /** Identifies a control across re-renders: its kind, the course or panel it belongs to, and its own name. */
 function focusKey(el: HTMLElement): string {
   const scope = el.closest<HTMLElement>("[data-course-row], [data-panel]");
-  const own = el instanceof HTMLInputElement ? `${el.name}=${el.value}` : (el.dataset.action ?? "");
+  // A text field is rewritten when it is saved, so only radios carry their value.
+  const own = el instanceof HTMLInputElement ? (el.type === "radio" ? `${el.name}=${el.value}` : el.name) : (el.dataset.action ?? "");
   return [el.tagName, scope?.dataset.courseRow ?? scope?.dataset.panel ?? "", own].join("|");
+}
+
+function downloadsPanel(doc: Document, data: OptionsData, actions: OptionsActions): HTMLElement {
+  const panel = el(doc, "section", "panel");
+  panel.dataset.panel = "downloads";
+  panel.append(
+    el(doc, "h2", null, "Downloads"),
+    el(doc, "p", "hint", "Where “Download new files” on a course page saves to. Chrome only lets extensions save inside your Downloads folder, so this is a folder in there. Every course gets its own folder in it."),
+  );
+  const current = cleanDownloadDir(data.global.downloadDir ?? DEFAULT_DOWNLOAD_DIR);
+  const row = el(doc, "label", "path-row");
+  const input = doc.createElement("input");
+  input.type = "text";
+  input.name = "download-dir";
+  input.className = "path-input";
+  input.value = current;
+  input.placeholder = "no extra folder";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", "Folder inside Downloads");
+  const preview = el(doc, "p", "hint path-preview");
+  const show = (dir: string): void => {
+    preview.textContent = `Files go to Downloads/${dir ? `${dir}/` : ""}<course name>/`;
+  };
+  show(current);
+  input.addEventListener("input", () => show(cleanDownloadDir(input.value)));
+  input.addEventListener("change", () => {
+    const next = cleanDownloadDir(input.value);
+    input.value = next;
+    if (next !== current) actions.setDownloadDir(next);
+  });
+  row.append(el(doc, "span", "path-fixed", "Downloads/"), input, el(doc, "span", "path-fixed", "/<course name>"));
+  panel.append(row, preview);
+  if (current !== DEFAULT_DOWNLOAD_DIR) {
+    const reset = button(doc, "Use default", "reset-download-dir", `Back to Downloads/${DEFAULT_DOWNLOAD_DIR}`);
+    reset.addEventListener("click", () => actions.setDownloadDir(DEFAULT_DOWNLOAD_DIR));
+    panel.append(reset);
+  }
+  return panel;
 }
 
 function extensionPanel(doc: Document, data: OptionsData, open: boolean, actions: OptionsActions): HTMLElement {
@@ -175,7 +218,7 @@ function courseRow(doc: Document, course: CourseEntry, data: OptionsData, open: 
   reset.addEventListener("click", () => {
     if (confirm(`Reset all rules for "${courseTitle(course)}"? Checkmarks are kept.`)) actions.resetCourseRules(course.id);
   });
-  const remove = button(doc, "Clear all", "remove", "Removes rules and all checkmarks for this course");
+  const remove = button(doc, "Clear all", "remove", "Removes rules, all checkmarks and the download memory for this course");
   remove.classList.add("danger");
   remove.addEventListener("click", () => {
     if (confirm(`Delete all rules and checkmarks for "${courseTitle(course)}"? This cannot be undone.`)) actions.removeCourse(course.id);
